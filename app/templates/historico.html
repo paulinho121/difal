@@ -140,10 +140,17 @@
                 }
                 acoes += `<button onclick="reemitir(${g.id})" class="px-3 py-2 border border-outline-variant rounded-lg font-label-md text-xs">Reemitir (novo envio)</button>`;
             } else if (g.status === 'emitida') {
-                acoes = `<a href="/api/guias/${g.id}/pdf" target="_blank" class="px-3 py-2 bg-primary text-on-primary rounded-lg font-label-md text-xs text-center">Baixar boleto (PDF)</a>`;
+                const dividido = (g.boletos_extras || []).length > 0;
+                acoes = `<a href="/api/guias/${g.id}/pdf" target="_blank" class="px-3 py-2 bg-primary text-on-primary rounded-lg font-label-md text-xs text-center">${dividido ? 'Baixar boleto 1 — DIFAL (PDF)' : 'Baixar boleto (PDF)'}</a>`;
                 if (g.linha_digitavel) {
-                    acoes += `<button onclick="copiarLinha('${g.linha_digitavel}', this)" class="px-3 py-2 border border-outline-variant rounded-lg font-label-md text-xs">Copiar linha digitável</button>`;
+                    acoes += `<button onclick="copiarLinha('${g.linha_digitavel}', this)" class="px-3 py-2 border border-outline-variant rounded-lg font-label-md text-xs">${dividido ? 'Copiar linha digitável do DIFAL' : 'Copiar linha digitável'}</button>`;
                 }
+                (g.boletos_extras || []).forEach(b => {
+                    acoes += `<a href="/api/guias/${g.id}/pdf/${b.ordem}" target="_blank" class="px-3 py-2 bg-primary text-on-primary rounded-lg font-label-md text-xs text-center">Baixar boleto ${b.ordem + 1} — FCP ${fmtMoeda(b.valor)} (PDF)</a>`;
+                    if (b.linha_digitavel) {
+                        acoes += `<button onclick="copiarLinha('${b.linha_digitavel}', this)" class="px-3 py-2 border border-outline-variant rounded-lg font-label-md text-xs">Copiar linha digitável do FCP</button>`;
+                    }
+                });
             }
 
             if (g.pode_recalcular && g.metodo_calculo === 'base_dupla') {

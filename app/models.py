@@ -133,3 +133,23 @@ class Guia(Base):
     atualizado_em: Mapped[datetime.datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
     nota_fiscal: Mapped["NotaFiscal"] = relationship(back_populates="guia")
+    # Segundo boleto do mesmo lote (UFs em que o FCP e uma guia a parte, ex.: MG). O primeiro
+    # (DIFAL) fica nos campos da propria Guia.
+    boletos_extras: Mapped[list["BoletoExtra"]] = relationship(
+        back_populates="guia", cascade="all, delete-orphan", order_by="BoletoExtra.ordem"
+    )
+
+
+class BoletoExtra(Base):
+    __tablename__ = "boletos_extras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    guia_id: Mapped[int] = mapped_column(ForeignKey("guias.id"), index=True)
+    ordem: Mapped[int] = mapped_column(Integer)  # 1 = segundo boleto do lote
+    receita: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    valor: Mapped[float] = mapped_column(Float, default=0.0)
+    numero_guia: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    linha_digitavel: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    pdf_base64: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    guia: Mapped["Guia"] = relationship(back_populates="boletos_extras")

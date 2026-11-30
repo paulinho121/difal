@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.empresa_singleton import get_or_create_empresa
-from app.models import Guia
+from app.models import BoletoExtra, Guia
 from app import consulta_automatica
 from app.services import certificado_manager, gnre_boleto, gnre_client, gnre_regras, gnre_xml_builder
 from app.routers.xml_upload import bloqueio_da_guia, gravar_itens
@@ -33,16 +33,34 @@ def _hoje_brasilia():
 
 DESCRICAO_RECEITA = {
     "100102": "ICMS Consumidor Final Não Contribuinte Outra UF por Operação",
+    "100129": "ICMS Fundo Estadual de Combate à Pobreza por Operação",
 }
 
 
-def _dados_boleto(guia: Guia, limite=None, nosso_numero=None, informacoes=None) -> gnre_boleto.DadosBoleto:
+def _dados_boleto(
+    guia: Guia,
+    limite=None,
+    nosso_numero=None,
+    informacoes=None,
+    extra: BoletoExtra | None = None,
+    receita=None,
+    valor=None,
+    separado: bool | None = None,
+) -> gnre_boleto.DadosBoleto:
+    """Dados do boleto da guia; com `extra`, os do segundo boleto do lote (FCP a parte)."""
     nota = guia.nota_fiscal
     emitente = gnre_xml_builder.contribuinte_emitente_da_nfe(parse_nfe_xml(nota.xml_raw.encode("utf-8")))
-    receita = gnre_xml_builder.RECEITA_DIFAL_POR_OPERACAO
+    receita = (extra.receita if extra else receita) or gnre_xml_builder.RECEITA_DIFAL_POR_OPERACAO
+    so_fcp = receita == gnre_xml_builder.RECEITA_FCP_POR_OPERACAO
+    # Lote de duas guias (DIFAL e FCP separados): cada boleto mostra so o valor da sua receita.
+    if separado is None:
+        separado = bool(guia.boletos_extras) or extra is not None
+    valor_difal, valor_fcp = guia.valor_difal, guia.valor_fcp
+    if separado:
+        valor_difal, valor_fcp = (0.0, guia.valor_fcp) if so_fcp else (guia.valor_difal, 0.0)
     return gnre_boleto.DadosBoleto(
-        linha_digitavel=guia.linha_digitavel,
-        valor_total=guia.valor_total,
+        linha_digitavel=extra.linha_digitavel if extra else guia.linha_digitavel,
+        valor_total=(extra.valor if extra else (valor if valor is not None else guia.valor_total)),
         uf_favorecida=guia.uf_favorecida or "",
         receita=receita,
         descricao_receita=DESCRICAO_RECEITA.get(receita, "ICMS DIFAL"),
@@ -53,9 +71,9 @@ def _dados_boleto(guia: Guia, limite=None, nosso_numero=None, informacoes=None) 
         documento_origem=nota.chave_acesso,
         data_vencimento=guia.data_vencimento,
         data_limite_pagamento=limite,
-        valor_difal=guia.valor_difal,
-        valor_fcp=guia.valor_fcp,
-        nosso_numero=nosso_numero or guia.numero_guia,
+        valor_difal=valor_difal,
+        valor_fcp=valor_fcp,
+        nosso_numero=nosso_numero or (extra.numero_guia if extra else guia.numero_guia),
         informacoes=informacoes or [],
     )
 
@@ -74,6 +92,21 @@ def _serializar_guia(guia: Guia) -> dict:
         "data_vencimento": guia.data_vencimento.isoformat() if guia.data_vencimento else None,
         "linha_digitavel": guia.linha_digitavel,
         "tem_pdf": bool(guia.pdf_base64 or guia.linha_digitavel),
+        "primeiro_boleto": {
+            "receita": guia.codigo_receita_difal if guia.boletos_extras else None,
+            "descricao": DESCRICAO_RECEITA.get(guia.codigo_receita_difal or "", "") if guia.boletos_extras else None,
+        },
+        "boletos_extras": [
+            {
+                "ordem": b.ordem,
+                "receita": b.receita,
+                "descricao": DESCRICAO_RECEITA.get(b.receita or "", b.receita),
+                "valor": b.valor,
+                "linha_digitavel": b.linha_digitavel,
+                "tem_pdf": bool(b.pdf_base64 or b.linha_digitavel),
+            }
+            for b in guia.boletos_extras
+        ],
         "consulta_automatica": os.getenv("GNRE_AUTO_CONSULTA") == "1",
         "metodo_calculo": "base_dupla" if base_dupla.aplica(nota.uf_origem, nota.uf_destino) else "declarado",
         "pode_recalcular": guia.status in _STATUS_RECALCULAVEIS and not guia.protocolo_lote,
@@ -263,6 +296,67 @@ def confirmar_e_emitir(guia_id: int, db: Session = Depends(get_db)):
 _LOCK_CONSULTA = threading.Lock()  # uma consulta ao GNRE por vez (manual ou automatica)
 
 
+def _receitas_esperadas(guia: Guia, qtd: int) -> list[str]:
+    """Receita de cada guia devolvida, na ordem do envio (DIFAL e depois FCP)."""
+    difal, fcp = gnre_xml_builder.RECEITA_DIFAL_POR_OPERACAO, gnre_xml_builder.RECEITA_FCP_POR_OPERACAO
+    if qtd >= 2:
+        return [difal, fcp] + [difal] * (qtd - 2)
+    return [fcp if guia.valor_difal <= 0 and guia.valor_fcp > 0 else difal]
+
+
+def _aplicar_resultado(guia: Guia, resultados: list) -> None:
+    """Grava o retorno do GNRE. Uma guia por receita: a primeira (DIFAL) nos campos da Guia, a
+    segunda (FCP a parte) em BoletoExtra. So fica 'emitida' quando TODAS foram processadas."""
+    receitas = _receitas_esperadas(guia, len(resultados))
+    guia.boletos_extras.clear()
+    problemas: list[str] = []
+    valores: list[float] = []
+    for pos, res in enumerate(resultados):
+        receita = res.receita or receitas[pos]
+        nome = DESCRICAO_RECEITA.get(receita, receita)
+        if res.situacao != gnre_client.SITUACAO_GUIA_PROCESSADA:
+            motivos = "; ".join(f"{m['codigo']}: {m['descricao']}" for m in res.motivos_rejeicao)
+            problemas.append(
+                (f"[{nome}] " if len(resultados) > 1 else "") + (motivos or "Guia invalidada pelo Portal/UF ou erro de comunicacao.")
+            )
+            continue
+        valor = res.valor_gnre or (guia.valor_fcp if receita == gnre_xml_builder.RECEITA_FCP_POR_OPERACAO and len(resultados) > 1 else guia.valor_difal)
+        valores.append(valor)
+        limite = date.fromisoformat(res.data_limite_pagamento) if res.data_limite_pagamento else None
+        if pos == 0:
+            guia.linha_digitavel = res.linha_digitavel
+            if res.nosso_numero:
+                guia.numero_guia = res.nosso_numero
+            alvo = None
+        else:
+            alvo = BoletoExtra(ordem=pos, receita=receita, valor=valor, numero_guia=res.nosso_numero, linha_digitavel=res.linha_digitavel)
+            guia.boletos_extras.append(alvo)
+        try:
+            pdf = gnre_boleto.gerar_pdf(
+                _dados_boleto(
+                    guia, limite, res.nosso_numero, res.informacoes, extra=alvo, receita=receita, valor=valor,
+                    separado=len(resultados) > 1,
+                )
+            )
+            codificado = base64.b64encode(pdf).decode("ascii")
+            if alvo is None:
+                guia.pdf_base64 = codificado
+            else:
+                alvo.pdf_base64 = codificado
+        except Exception as exc_pdf:  # noqa: BLE001 -- a guia ja esta emitida; o PDF pode ser refeito depois
+            problemas.append(f"Guia emitida, mas nao foi possivel montar o PDF: {exc_pdf}")
+
+    todas_ok = len(valores) == len(resultados)
+    if todas_ok:
+        guia.status = "emitida"
+        guia.valor_total = round(sum(valores), 2)  # inclui juros/multa se houver
+    else:
+        guia.status = "erro"
+        if valores:
+            problemas.append("Atencao: a outra guia deste lote foi emitida; confira antes de reenviar para nao duplicar.")
+    guia.mensagem_erro = "; ".join(problemas) or None
+
+
 def consultar_e_atualizar(db: Session, guia: Guia) -> None:
     """Consulta o resultado do lote no GNRE e atualiza a guia (emitida/erro/aviso).
     Usada pelo botao "Atualizar Status" e pela consulta automatica."""
@@ -281,27 +375,7 @@ def consultar_e_atualizar(db: Session, guia: Guia) -> None:
                     # Formato de resposta nao reconhecido -- mostra o bruto pra diagnosticar.
                     guia.mensagem_erro = f"Resposta da consulta nao reconhecida. Resposta bruta: {resultado.resposta_bruta[:1200]}"
             else:
-                guia_result = resultado.guias[0]
-                if guia_result.situacao == gnre_client.SITUACAO_GUIA_PROCESSADA:
-                    guia.status = "emitida"
-                    guia.linha_digitavel = guia_result.linha_digitavel
-                    guia.mensagem_erro = None
-                    if guia_result.valor_gnre:
-                        guia.valor_total = guia_result.valor_gnre  # inclui juros/multa se houver
-                    if guia_result.nosso_numero:
-                        guia.numero_guia = guia_result.nosso_numero
-                    try:
-                        limite = date.fromisoformat(guia_result.data_limite_pagamento) if guia_result.data_limite_pagamento else None
-                        pdf = gnre_boleto.gerar_pdf(
-                            _dados_boleto(guia, limite, guia_result.nosso_numero, guia_result.informacoes)
-                        )
-                        guia.pdf_base64 = base64.b64encode(pdf).decode("ascii")
-                    except Exception as exc_pdf:  # noqa: BLE001 -- a guia ja esta emitida; o PDF pode ser refeito depois
-                        guia.mensagem_erro = f"Guia emitida, mas nao foi possivel montar o PDF: {exc_pdf}"
-                else:
-                    guia.status = "erro"
-                    motivos = "; ".join(f"{m['codigo']}: {m['descricao']}" for m in guia_result.motivos_rejeicao)
-                    guia.mensagem_erro = motivos or "Guia invalidada pelo Portal/UF ou erro de comunicacao."
+                _aplicar_resultado(guia, resultado.guias)
         except Exception as exc:  # noqa: BLE001
             guia.mensagem_erro = str(exc)
 
@@ -370,21 +444,28 @@ def recalcular(guia_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{guia_id}/pdf")
-def baixar_pdf(guia_id: int, db: Session = Depends(get_db)):
+@router.get("/{guia_id}/pdf/{ordem}")
+def baixar_pdf(guia_id: int, ordem: int = 0, db: Session = Depends(get_db)):
+    """ordem 0 = boleto principal (DIFAL); 1 = segundo boleto do lote (FCP a parte)."""
     guia = db.get(Guia, guia_id)
     if guia is None:
         raise HTTPException(404, "Guia nao encontrada.")
-    if guia.pdf_base64:
-        conteudo = base64.b64decode(guia.pdf_base64)
-    elif guia.linha_digitavel:
+    extra = next((b for b in guia.boletos_extras if b.ordem == ordem), None) if ordem else None
+    if ordem and extra is None:
+        raise HTTPException(404, "Esta guia nao tem esse boleto.")
+    fonte = extra or guia
+    if fonte.pdf_base64:
+        conteudo = base64.b64decode(fonte.pdf_base64)
+    elif fonte.linha_digitavel:
         try:
-            conteudo = gnre_boleto.gerar_pdf(_dados_boleto(guia))
+            conteudo = gnre_boleto.gerar_pdf(_dados_boleto(guia, extra=extra))
         except gnre_boleto.BoletoInvalidoError as exc:
             raise HTTPException(422, str(exc)) from exc
     else:
         raise HTTPException(404, "Boleto ainda nao disponivel: a guia ainda nao foi emitida pelo GNRE.")
+    sufixo = f"-fcp" if extra else ""
     return Response(
         content=conteudo,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="gnre-{guia.uf_favorecida}-{guia.id}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="gnre-{guia.uf_favorecida}-{guia.id}{sufixo}.pdf"'},
     )

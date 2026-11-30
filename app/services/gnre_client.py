@@ -98,6 +98,7 @@ class GuiaResultado:
     data_limite_pagamento: str | None = None  # AAAA-MM-DD
     nosso_numero: str | None = None
     informacoes: list[str] = field(default_factory=list)
+    receita: str | None = None  # receita da guia, quando o retorno a traz
 
 
 @dataclass
@@ -386,6 +387,11 @@ def _parsear_resultado_lote(resposta_texto: str) -> ResultadoConsultaLote:
                 linha_digitavel=linha_el.text if linha_el is not None else None,
                 codigo_barras=cod_barras_el.text if cod_barras_el is not None else None,
                 motivos_rejeicao=motivos,
+                receita=(
+                    receita_el[0].text.strip()
+                    if (receita_el := guia_el.xpath(".//*[local-name()='receita']")) and receita_el[0].text
+                    else None
+                ),
             )
         )
 

@@ -64,14 +64,17 @@ def test_lote_padrao_segue_regras_do_rj_fcp_no_mesmo_item_e_valida_no_xsd():
     validar_contra_xsd(xml_bytes)  # nao levanta == valido no XSD oficial
 
 
-def test_fcp_em_receita_propria_quando_a_uf_exige_item_separado():
+def test_fcp_em_receita_propria_vira_segunda_guia_do_lote_com_valor_principal():
     from app.services.gnre_regras import RegrasReceita
 
     guia = _guia(regras=RegrasReceita(fecp_no_mesmo_item=False))
     xml_texto = montar_lote_xml(EMPRESA, [guia]).decode("utf-8")
     assert f"<receita>{RECEITA_DIFAL_POR_OPERACAO}</receita>" in xml_texto
     assert f"<receita>{RECEITA_FCP_POR_OPERACAO}</receita>" in xml_texto
-    assert "<tipoGnre>2</tipoGnre>" in xml_texto
+    # O GNRE recusou "multiplas receitas" em MG (304) e exige o valor PRINCIPAL (227): duas guias, tipo 0.
+    assert "<tipoGnre>2</tipoGnre>" not in xml_texto and xml_texto.count("<tipoGnre>0</tipoGnre>") == 2
+    assert xml_texto.count("<TDadosGNRE") == 2 and xml_texto.count('tipo="11"') == 2 and 'tipo="12"' not in xml_texto
+    assert "<valorGNRE>60.00</valorGNRE>" in xml_texto and "<valorGNRE>20.00</valorGNRE>" in xml_texto
 
 
 def test_monta_lote_somente_difal_usa_tipo_gnre_simples():
@@ -227,6 +230,9 @@ def test_lote_do_mg_fcp_em_item_proprio_com_as_regras_da_receita_100129():
     ns = {"g": "http://www.gnre.pe.gov.br"}
     itens = etree.fromstring(xml_bytes).xpath("//g:itensGNRE/g:item", namespaces=ns)
     assert [i.findtext("g:receita", namespaces=ns) for i in itens] == ["100102", "100129"]
+    guias = etree.fromstring(xml_bytes).xpath("//g:TDadosGNRE", namespaces=ns)
+    assert [g.findtext("g:valorGNRE", namespaces=ns) for g in guias] == ["355.40", "48.46"]
+    assert [g.findtext("g:tipoGnre", namespaces=ns) for g in guias] == ["0", "0"]
     difal, fcp = itens
     assert difal.find("g:documentoOrigem", ns).get("tipo") == "10" and difal.findtext("g:documentoOrigem", namespaces=ns) == "2785"
     assert fcp.find("g:documentoOrigem", ns) is None  # 100129: documento de origem nao se aplica

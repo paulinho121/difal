@@ -229,13 +229,39 @@ def montar_dados_gnre(parent_guias, empresa: ContribuinteEmitente, guia: GuiaPar
 
     tem_fcp = guia.valor_fcp > 0
     fcp_separado = tem_fcp and not regras.fecp_no_mesmo_item
-    tipo_gnre = "2" if fcp_separado else "0"  # 0=simples, 2=multiplas receitas
 
+    if fcp_separado:
+        # UF em que o FCP tem receita propria (100129), p.ex. MG: o GNRE nao aceita "multiplas
+        # receitas" (erro 304) -- sao DUAS guias no mesmo lote, cada uma com o valor PRINCIPAL
+        # (tipo 11) da sua receita. O boleto do DIFAL e o do FCP saem separados.
+        dados = None
+        if guia.valor_difal > 0:
+            dados = _montar_guia(
+                parent_guias, empresa, guia, regras, RECEITA_DIFAL_POR_OPERACAO,
+                [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_difal)], guia.valor_difal,
+            )
+        regras_fcp = guia.regras_fcp or regras
+        dados = _montar_guia(
+            parent_guias, empresa, guia, regras_fcp, RECEITA_FCP_POR_OPERACAO,
+            [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_fcp)], guia.valor_fcp,
+        )
+        return dados
+
+    # FCP no mesmo item da receita do DIFAL (valor tipo 12), como o RJ exige.
+    valores_icms = [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_difal)] if guia.valor_difal > 0 else []
+    valores = valores_icms + ([(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)] if tem_fcp else [])
+    return _montar_guia(
+        parent_guias, empresa, guia, regras, RECEITA_DIFAL_POR_OPERACAO, valores,
+        round(guia.valor_difal + guia.valor_fcp, 2),
+    )
+
+
+def _montar_guia(parent_guias, empresa, guia: GuiaParaEmitir, regras, receita, valores, total):
     dados = etree.SubElement(parent_guias, f"{{{GNRE_NS}}}TDadosGNRE")
     dados.set("versao", "2.00")
 
     _sub(dados, "ufFavorecida", guia.uf_destino)
-    _sub(dados, "tipoGnre", tipo_gnre)
+    _sub(dados, "tipoGnre", "0")
 
     contrib = _sub(dados, "contribuinteEmitente")
     _identificacao(contrib, empresa.cnpj)
@@ -252,26 +278,10 @@ def montar_dados_gnre(parent_guias, empresa: ContribuinteEmitente, guia: GuiaPar
         _sub(contrib, "telefone", empresa.telefone)
 
     itens_el = _sub(dados, "itensGNRE")
-    valores_icms = [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_difal)] if guia.valor_difal > 0 else []
-    if fcp_separado:
-        # UF com receita propria para o FCP (ex.: 100129): item separado.
-        if valores_icms:
-            _montar_item(itens_el, guia, RECEITA_DIFAL_POR_OPERACAO, valores_icms, "numeroControle")
-        _montar_item(
-            itens_el,
-            guia,
-            RECEITA_FCP_POR_OPERACAO,
-            [(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)],
-            "numeroControleFecp",
-            regras=guia.regras_fcp,
-        )
-    else:
-        # FCP no mesmo item da receita do DIFAL (valor tipo 12), como o RJ exige.
-        valores = valores_icms + ([(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)] if tem_fcp else [])
-        _montar_item(itens_el, guia, RECEITA_DIFAL_POR_OPERACAO, valores, "numeroControle")
+    _montar_item(itens_el, guia, receita, valores, "numeroControle", regras=regras)
 
     # Total da guia = soma dos itens (o GNRE confere: erro 290 se divergir).
-    _sub(dados, "valorGNRE", f"{round(guia.valor_difal + guia.valor_fcp, 2):.2f}")
+    _sub(dados, "valorGNRE", f"{total:.2f}")
     if regras.exige_data_pagamento:
         _sub(dados, "dataPagamento", guia.data_pagamento.isoformat())
 
