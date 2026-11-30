@@ -37,6 +37,9 @@ class RegrasReceita:
     # Algumas UFs (ex.: PR) nao oferecem "CHAVE DO DFe": o documento de origem e o
     # NUMERO da nota (tipo 10 "NOTA FISCAL") e a chave vai num campo extra.
     doc_origem_e_numero: bool = False
+    # Receitas como a 100129 do MG marcam o documento de origem como "N" (nao se aplica):
+    # o elemento (opcional no XSD) simplesmente nao e enviado.
+    enviar_doc_origem: bool = True
     convenio_exigido: bool = False
     convenio: str | None = None
     exige_data_pagamento: bool = True
@@ -82,6 +85,7 @@ def interpretar_config_uf(xml_texto: str, receita: str) -> RegrasReceita:
     regras.exige_data_pagamento = _sim(alvo, "exigeDataPagamento")
     regras.fecp_no_mesmo_item = _sim(alvo, "exigeValorFecp")
     regras.exige_referencia = _sim(alvo, "exigePeriodoReferencia")
+    regras.enviar_doc_origem = (_texto(alvo, "exigeDocumentoOrigem") or "S").upper() != "N"
 
     # Tipo do documento de origem: prefere a chave do DF-e / NF-e.
     tipos = [

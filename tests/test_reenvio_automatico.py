@@ -126,3 +126,15 @@ def test_es_tambem_e_bloqueado_porque_o_gnre_diz_uf_nao_habilitada(cenario):
     db.close()
     assert cenario.post(f"/api/guias/{gid}/confirmar").status_code == 400
     assert cenario.envios == []
+
+
+def test_regras_da_uf_indisponiveis_por_429_tambem_reenvia_sozinho(cenario, monkeypatch):
+    monkeypatch.setenv("GNRE_AUTO_CONSULTA", "1")
+
+    def sem_regras(uf, rec, c, k):
+        raise gnre_regras.RegrasIndisponiveisError("Nao foi possivel consultar as regras da UF MG. Nada foi enviado.")
+
+    monkeypatch.setattr(gnre_regras, "obter_regras", sem_regras)
+    gid = _nova_guia(cenario, "8008")
+    r = cenario.post(f"/api/guias/{gid}/confirmar").json()
+    assert r["status"] == "aguardando_reenvio" and cenario.envios == []

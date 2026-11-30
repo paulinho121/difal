@@ -187,6 +187,17 @@ def confirmar_e_emitir(guia_id: int, db: Session = Depends(get_db)):
             cep=empresa.cep,
             telefone=empresa.telefone,
         )
+        regras_difal = gnre_regras.obter_regras(
+            guia.uf_favorecida, gnre_xml_builder.RECEITA_DIFAL_POR_OPERACAO, cert_pem, key_pem
+        )[0]
+        regras_fcp = None
+        if guia.valor_fcp > 0 and not regras_difal.fecp_no_mesmo_item:
+            # UF com receita propria para o FCP: ela tem as proprias exigencias (ex.: MG pede
+            # referencia e dispensa o documento de origem). Se a UF nao a informar, usa as do DIFAL.
+            candidata = gnre_regras.obter_regras(
+                guia.uf_favorecida, gnre_xml_builder.RECEITA_FCP_POR_OPERACAO, cert_pem, key_pem
+            )[0]
+            regras_fcp = None if candidata.pendencias else candidata
         guia_builder = gnre_xml_builder.GuiaParaEmitir(
             uf_destino=guia.uf_favorecida,
             chave_nfe=nota.chave_acesso,
@@ -204,9 +215,8 @@ def confirmar_e_emitir(guia_id: int, db: Session = Depends(get_db)):
             # Vencimento = data da operacao; a data prevista de pagamento (hoje)
             # permite ao GNRE calcular juros/multa de guia paga em atraso.
             data_pagamento=_hoje_brasilia(),
-            regras=gnre_regras.obter_regras(
-                guia.uf_favorecida, gnre_xml_builder.RECEITA_DIFAL_POR_OPERACAO, cert_pem, key_pem
-            )[0],
+            regras=regras_difal,
+            regras_fcp=regras_fcp,
         )
 
         xml_lote = gnre_xml_builder.montar_lote_xml(empresa_builder, [guia_builder])
@@ -230,8 +240,9 @@ def confirmar_e_emitir(guia_id: int, db: Session = Depends(get_db)):
             guia.status = "enviada"
             guia.protocolo_lote = None
             guia.mensagem_erro = f"Enviado, mas sem numeroRecibo na resposta. Resposta bruta: {resultado.resposta_bruta[:1500]}"
-    except gnre_client.GnreLimiteRequisicoesError as exc:
-        # 429: o GNRE barrou o pedido antes de processar -- nenhum lote foi criado.
+    except (gnre_client.GnreLimiteRequisicoesError, gnre_regras.RegrasIndisponiveisError) as exc:
+        # 429 (no envio ou na consulta das regras da UF): o GNRE barrou o pedido antes de
+        # processar -- nenhum lote foi criado. Regras indisponiveis tambem nao enviam nada.
         # No programa instalado, tenta de novo sozinho de tempos em tempos.
         if consulta_automatica.ativa():
             guia.status = "aguardando_reenvio"

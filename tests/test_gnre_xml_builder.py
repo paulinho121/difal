@@ -210,3 +210,25 @@ def test_lote_do_rs_sem_convenio_configurado_vai_sem_o_campo_e_valida_no_xsd():
     xml_bytes = montar_lote_xml(EMPRESA, [guia])
     assert b"<convenio>" not in xml_bytes
     validar_contra_xsd(xml_bytes)
+
+
+def test_lote_do_mg_fcp_em_item_proprio_com_as_regras_da_receita_100129():
+    from lxml import etree
+
+    from app.services.gnre_regras import interpretar_config_uf
+
+    fx = Path(__file__).parent / "fixtures"
+    r_difal = interpretar_config_uf((fx / "config_uf_mg_100102.xml").read_text(encoding="utf-8"), "100102")
+    r_fcp = interpretar_config_uf((fx / "config_uf_mg_100129.xml").read_text(encoding="utf-8"), "100129")
+    assert r_difal.fecp_no_mesmo_item is False and r_fcp.enviar_doc_origem is False and r_fcp.exige_referencia
+    guia = _guia(uf_destino="MG", valor_difal=355.40, valor_fcp=48.46, numero_documento="2785", regras=r_difal, regras_fcp=r_fcp)
+    xml_bytes = montar_lote_xml(EMPRESA, [guia])
+    validar_contra_xsd(xml_bytes)
+    ns = {"g": "http://www.gnre.pe.gov.br"}
+    itens = etree.fromstring(xml_bytes).xpath("//g:itensGNRE/g:item", namespaces=ns)
+    assert [i.findtext("g:receita", namespaces=ns) for i in itens] == ["100102", "100129"]
+    difal, fcp = itens
+    assert difal.find("g:documentoOrigem", ns).get("tipo") == "10" and difal.findtext("g:documentoOrigem", namespaces=ns) == "2785"
+    assert fcp.find("g:documentoOrigem", ns) is None  # 100129: documento de origem nao se aplica
+    assert fcp.find("g:referencia", ns) is not None  # 100129: referencia obrigatoria
+    assert b"<convenio>" not in xml_bytes  # sem valor configurado: vai sem o campo

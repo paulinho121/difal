@@ -89,6 +89,8 @@ class GuiaParaEmitir:
     data_pagamento: date | None = None  # data prevista de pagamento (GNRE calcula juros/multa)
     numero_documento: str | None = None  # numero da NF-e (UFs cujo documento de origem e o numero)
     regras: RegrasReceita = field(default_factory=RegrasReceita)
+    # Regras da receita do FCP (100129) nas UFs em que ele e item a parte; sem elas usa `regras`.
+    regras_fcp: RegrasReceita | None = None
 
 
 def contribuinte_emitente_da_nfe(nfe: ParsedNFe) -> ContribuinteEmitente | None:
@@ -155,21 +157,26 @@ def _valor_campo_extra(campo, guia: GuiaParaEmitir) -> str:
     )
 
 
-def _montar_item(itens_el, guia: GuiaParaEmitir, receita: str, valores: list[tuple[str, float]], tag_controle: str):
-    regras = guia.regras
+def _montar_item(
+    itens_el, guia: GuiaParaEmitir, receita: str, valores: list[tuple[str, float]], tag_controle: str, regras=None
+):
+    regras = regras or guia.regras
     item = _sub(itens_el, "item")
     _sub(item, "receita", receita)
     if regras.detalhamento_receita:
         _sub(item, "detalhamentoReceita", regras.detalhamento_receita)
-    doc_origem = etree.SubElement(item, f"{{{GNRE_NS}}}documentoOrigem")
-    doc_origem.set("tipo", regras.doc_origem_tipo)
-    if regras.doc_origem_e_numero:
-        numero = "".join(c for c in (guia.numero_documento or "") if c.isdigit())
-        if not numero:
-            raise GnreXmlValidationError("A UF exige o numero da nota como documento de origem, mas ele nao foi informado.")
-        doc_origem.text = numero
-    else:
-        doc_origem.text = guia.chave_nfe
+    if regras.enviar_doc_origem:
+        doc_origem = etree.SubElement(item, f"{{{GNRE_NS}}}documentoOrigem")
+        doc_origem.set("tipo", regras.doc_origem_tipo)
+        if regras.doc_origem_e_numero:
+            numero = "".join(c for c in (guia.numero_documento or "") if c.isdigit())
+            if not numero:
+                raise GnreXmlValidationError(
+                    "A UF exige o numero da nota como documento de origem, mas ele nao foi informado."
+                )
+            doc_origem.text = numero
+        else:
+            doc_origem.text = guia.chave_nfe
     if regras.produto:
         _sub(item, "produto", regras.produto)
     if regras.exige_referencia:
@@ -251,7 +258,12 @@ def montar_dados_gnre(parent_guias, empresa: ContribuinteEmitente, guia: GuiaPar
         if valores_icms:
             _montar_item(itens_el, guia, RECEITA_DIFAL_POR_OPERACAO, valores_icms, "numeroControle")
         _montar_item(
-            itens_el, guia, RECEITA_FCP_POR_OPERACAO, [(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)], "numeroControleFecp"
+            itens_el,
+            guia,
+            RECEITA_FCP_POR_OPERACAO,
+            [(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)],
+            "numeroControleFecp",
+            regras=guia.regras_fcp,
         )
     else:
         # FCP no mesmo item da receita do DIFAL (valor tipo 12), como o RJ exige.
