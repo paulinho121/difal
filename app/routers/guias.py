@@ -223,14 +223,6 @@ def confirmar_e_emitir(guia_id: int, db: Session = Depends(get_db)):
         regras_difal = gnre_regras.obter_regras(
             guia.uf_favorecida, gnre_xml_builder.RECEITA_DIFAL_POR_OPERACAO, cert_pem, key_pem
         )[0]
-        regras_fcp = None
-        if guia.valor_fcp > 0 and not regras_difal.fecp_no_mesmo_item:
-            # UF com receita propria para o FCP: ela tem as proprias exigencias (ex.: MG pede
-            # referencia e dispensa o documento de origem). Se a UF nao a informar, usa as do DIFAL.
-            candidata = gnre_regras.obter_regras(
-                guia.uf_favorecida, gnre_xml_builder.RECEITA_FCP_POR_OPERACAO, cert_pem, key_pem
-            )[0]
-            regras_fcp = None if candidata.pendencias else candidata
         guia_builder = gnre_xml_builder.GuiaParaEmitir(
             uf_destino=guia.uf_favorecida,
             chave_nfe=nota.chave_acesso,
@@ -249,7 +241,6 @@ def confirmar_e_emitir(guia_id: int, db: Session = Depends(get_db)):
             # permite ao GNRE calcular juros/multa de guia paga em atraso.
             data_pagamento=_hoje_brasilia(),
             regras=regras_difal,
-            regras_fcp=regras_fcp,
         )
 
         xml_lote = gnre_xml_builder.montar_lote_xml(empresa_builder, [guia_builder])

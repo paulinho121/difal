@@ -23,6 +23,15 @@ FIXTURE = Path(__file__).parent / "fixtures" / "nfe_exemplo_difal.xml"
         (636.95, 12, 19.5, 59.34),  # linha 24
         (100.00, 7, 19.5, 15.53),  # linha 25
         (6416.89, 4, 17.0, 1005.06),  # linha 38 (RS) = vNF da nota 2705 emitida por SP
+        # planilha de 01/12/2026 (Difal (2).xlsx)
+        (18077.70, 4, 23.0, 4460.73),  # MA
+        (442.00, 4, 22.0, 102.00),  # RJ
+        (2076.30, 4, 20.0, 415.26),
+        (500.00, 7, 20.0, 81.25),
+        (2032.00, 4, 19.5, 391.25),  # PR/RO
+        (2019.30, 4, 18.0, 344.76),  # MG, nota 2785
+        (4024.92, 4, 21.5, 897.28),  # AL
+        (1370.70, 4, 17.0, 214.69),  # RS/SC/ES/MS/MT
     ],
 )
 def test_calculo_bate_com_a_planilha(valor_op, inter, aliq_total, esperado):
@@ -61,10 +70,12 @@ def test_nota_de_sp_sem_grupo_icmsufdest_e_calculada_pela_base_dupla():
     assert r.valor_difal_total == esperado.difal and r.valor_fcp_total == 0.0
 
 
-def test_fcp_declarado_na_nfe_maior_que_o_da_planilha_e_somado_por_cima():
-    r = validar_nota(_nfe(FIXTURE.read_bytes()))  # emitida por SP -> MG; planilha: 18% sem FCP; NF-e declara pFCP 2
-    ref = base_dupla.calcular(1000.0, 12, 20.0, 2.0)
-    assert r.metodo == "base_dupla" and r.valor_fcp_total == ref.fcp and r.valor_difal_total == ref.difal
+def test_mg_nota_2785_bate_com_a_planilha_e_o_fcp_declarado_na_nfe_nao_entra_por_cima():
+    # Planilha (linha 29, AP/MG/SP): operacao 2019,30, ICMS 4%, aliquota 18% -> 344,76
+    assert base_dupla.calcular(2019.30, 4, 18.0, 0.0).total == 344.76
+    r = validar_nota(_nfe(FIXTURE.read_bytes()))  # SP -> MG; a NF-e declara pFCPUFDest = 2
+    ref = base_dupla.calcular(1000.0, 12, 18.0, 0.0)
+    assert r.metodo == "base_dupla" and r.valor_fcp_total == 0.0 and r.valor_difal_total == ref.difal
     # a NF-e declarava 80,00 (60 + 20); a planilha da outro valor -> avisa e usa o da planilha
     assert any("a NF-e declara R$ 80.00" in a for a in r.itens[0].avisos)
 

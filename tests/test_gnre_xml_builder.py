@@ -64,17 +64,17 @@ def test_lote_padrao_segue_regras_do_rj_fcp_no_mesmo_item_e_valida_no_xsd():
     validar_contra_xsd(xml_bytes)  # nao levanta == valido no XSD oficial
 
 
-def test_fcp_em_receita_propria_vira_segunda_guia_do_lote_com_valor_principal():
+def test_uf_sem_fcp_no_item_soma_difal_e_fcp_no_valor_principal_de_uma_guia_so():
     from app.services.gnre_regras import RegrasReceita
 
-    guia = _guia(regras=RegrasReceita(fecp_no_mesmo_item=False))
+    guia = _guia(regras=RegrasReceita(fecp_no_mesmo_item=False))  # DIFAL 60,00 + FCP 20,00
     xml_texto = montar_lote_xml(EMPRESA, [guia]).decode("utf-8")
+    # MG recusou "multiplas receitas" (304) e pediu o valor PRINCIPAL (227): uma guia, tipo 0, total somado.
+    assert xml_texto.count("<TDadosGNRE") == 1 and "<tipoGnre>0</tipoGnre>" in xml_texto
     assert f"<receita>{RECEITA_DIFAL_POR_OPERACAO}</receita>" in xml_texto
-    assert f"<receita>{RECEITA_FCP_POR_OPERACAO}</receita>" in xml_texto
-    # O GNRE recusou "multiplas receitas" em MG (304) e exige o valor PRINCIPAL (227): duas guias, tipo 0.
-    assert "<tipoGnre>2</tipoGnre>" not in xml_texto and xml_texto.count("<tipoGnre>0</tipoGnre>") == 2
-    assert xml_texto.count("<TDadosGNRE") == 2 and xml_texto.count('tipo="11"') == 2 and 'tipo="12"' not in xml_texto
-    assert "<valorGNRE>60.00</valorGNRE>" in xml_texto and "<valorGNRE>20.00</valorGNRE>" in xml_texto
+    assert f"<receita>{RECEITA_FCP_POR_OPERACAO}</receita>" not in xml_texto
+    assert '<valor tipo="11">80.00</valor>' in xml_texto and 'tipo="12"' not in xml_texto
+    assert "<valorGNRE>80.00</valorGNRE>" in xml_texto
 
 
 def test_monta_lote_somente_difal_usa_tipo_gnre_simples():
@@ -215,26 +215,23 @@ def test_lote_do_rs_sem_convenio_configurado_vai_sem_o_campo_e_valida_no_xsd():
     validar_contra_xsd(xml_bytes)
 
 
-def test_lote_do_mg_fcp_em_item_proprio_com_as_regras_da_receita_100129():
+def test_lote_do_mg_e_uma_guia_com_o_total_no_valor_principal():
     from lxml import etree
 
     from app.services.gnre_regras import interpretar_config_uf
 
-    fx = Path(__file__).parent / "fixtures"
-    r_difal = interpretar_config_uf((fx / "config_uf_mg_100102.xml").read_text(encoding="utf-8"), "100102")
-    r_fcp = interpretar_config_uf((fx / "config_uf_mg_100129.xml").read_text(encoding="utf-8"), "100129")
-    assert r_difal.fecp_no_mesmo_item is False and r_fcp.enviar_doc_origem is False and r_fcp.exige_referencia
-    guia = _guia(uf_destino="MG", valor_difal=355.40, valor_fcp=48.46, numero_documento="2785", regras=r_difal, regras_fcp=r_fcp)
+    cfg = (Path(__file__).parent / "fixtures" / "config_uf_mg_100102.xml").read_text(encoding="utf-8")
+    regras = interpretar_config_uf(cfg, "100102")
+    assert regras.fecp_no_mesmo_item is False and regras.doc_origem_tipo == "10" and regras.doc_origem_e_numero
+    guia = _guia(uf_destino="MG", valor_difal=344.76, valor_fcp=0.0, numero_documento="2785", regras=regras)
     xml_bytes = montar_lote_xml(EMPRESA, [guia])
     validar_contra_xsd(xml_bytes)
     ns = {"g": "http://www.gnre.pe.gov.br"}
-    itens = etree.fromstring(xml_bytes).xpath("//g:itensGNRE/g:item", namespaces=ns)
-    assert [i.findtext("g:receita", namespaces=ns) for i in itens] == ["100102", "100129"]
-    guias = etree.fromstring(xml_bytes).xpath("//g:TDadosGNRE", namespaces=ns)
-    assert [g.findtext("g:valorGNRE", namespaces=ns) for g in guias] == ["355.40", "48.46"]
-    assert [g.findtext("g:tipoGnre", namespaces=ns) for g in guias] == ["0", "0"]
-    difal, fcp = itens
-    assert difal.find("g:documentoOrigem", ns).get("tipo") == "10" and difal.findtext("g:documentoOrigem", namespaces=ns) == "2785"
-    assert fcp.find("g:documentoOrigem", ns) is None  # 100129: documento de origem nao se aplica
-    assert fcp.find("g:referencia", ns) is not None  # 100129: referencia obrigatoria
+    raiz = etree.fromstring(xml_bytes)
+    assert len(raiz.xpath("//g:TDadosGNRE", namespaces=ns)) == 1
+    item = raiz.xpath("//g:item", namespaces=ns)[0]
+    assert item.findtext("g:receita", namespaces=ns) == "100102"
+    assert item.find("g:documentoOrigem", ns).get("tipo") == "10" and item.findtext("g:documentoOrigem", namespaces=ns) == "2785"
+    assert [(v.get("tipo"), v.text) for v in item.findall("g:valor", ns)] == [("11", "344.76"), ("21", "344.76")]
+    assert raiz.findtext(".//g:valorGNRE", namespaces=ns) == "344.76"
     assert b"<convenio>" not in xml_bytes  # sem valor configurado: vai sem o campo

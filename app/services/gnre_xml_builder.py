@@ -89,8 +89,6 @@ class GuiaParaEmitir:
     data_pagamento: date | None = None  # data prevista de pagamento (GNRE calcula juros/multa)
     numero_documento: str | None = None  # numero da NF-e (UFs cujo documento de origem e o numero)
     regras: RegrasReceita = field(default_factory=RegrasReceita)
-    # Regras da receita do FCP (100129) nas UFs em que ele e item a parte; sem elas usa `regras`.
-    regras_fcp: RegrasReceita | None = None
 
 
 def contribuinte_emitente_da_nfe(nfe: ParsedNFe) -> ContribuinteEmitente | None:
@@ -228,32 +226,17 @@ def montar_dados_gnre(parent_guias, empresa: ContribuinteEmitente, guia: GuiaPar
         raise GnreXmlValidationError("A UF exige a data prevista de pagamento, mas ela nao foi informada.")
 
     tem_fcp = guia.valor_fcp > 0
-    fcp_separado = tem_fcp and not regras.fecp_no_mesmo_item
+    total = round(guia.valor_difal + guia.valor_fcp, 2)
 
-    if fcp_separado:
-        # UF em que o FCP tem receita propria (100129), p.ex. MG: o GNRE nao aceita "multiplas
-        # receitas" (erro 304) -- sao DUAS guias no mesmo lote, cada uma com o valor PRINCIPAL
-        # (tipo 11) da sua receita. O boleto do DIFAL e o do FCP saem separados.
-        dados = None
-        if guia.valor_difal > 0:
-            dados = _montar_guia(
-                parent_guias, empresa, guia, regras, RECEITA_DIFAL_POR_OPERACAO,
-                [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_difal)], guia.valor_difal,
-            )
-        regras_fcp = guia.regras_fcp or regras
-        dados = _montar_guia(
-            parent_guias, empresa, guia, regras_fcp, RECEITA_FCP_POR_OPERACAO,
-            [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_fcp)], guia.valor_fcp,
-        )
-        return dados
-
-    # FCP no mesmo item da receita do DIFAL (valor tipo 12), como o RJ exige.
-    valores_icms = [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_difal)] if guia.valor_difal > 0 else []
-    valores = valores_icms + ([(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)] if tem_fcp else [])
-    return _montar_guia(
-        parent_guias, empresa, guia, regras, RECEITA_DIFAL_POR_OPERACAO, valores,
-        round(guia.valor_difal + guia.valor_fcp, 2),
-    )
+    if tem_fcp and regras.fecp_no_mesmo_item:
+        # A UF pede o FCP em linha propria do mesmo item (valor tipo 12), como o RJ.
+        valores_icms = [(VALOR_TIPO_PRINCIPAL_ICMS, guia.valor_difal)] if guia.valor_difal > 0 else []
+        valores = valores_icms + [(VALOR_TIPO_PRINCIPAL_FCP, guia.valor_fcp)]
+    else:
+        # Demais UFs (ex.: MG, PR): o GNRE nao aceita "multiplas receitas" (erro 304) nem item de
+        # FCP; vai UMA guia, na receita do DIFAL, com o total (DIFAL + FCP) no valor PRINCIPAL.
+        valores = [(VALOR_TIPO_PRINCIPAL_ICMS, total)]
+    return _montar_guia(parent_guias, empresa, guia, regras, RECEITA_DIFAL_POR_OPERACAO, valores, total)
 
 
 def _montar_guia(parent_guias, empresa, guia: GuiaParaEmitir, regras, receita, valores, total):

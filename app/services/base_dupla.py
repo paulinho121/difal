@@ -53,12 +53,13 @@ def fcp_adicional_por_ncm(uf: str | None, ncm: str | None) -> float:
 
 
 def taxas_do_item(params: dict, uf: str, item: ItemICMSUFDest) -> tuple[float, float]:
-    """(aliquota total, percentual de FCP) do item. A aliquota_total da planilha ja traz o
-    FCP fixo da UF; se a NF-e declara (pFCPUFDest) ou a planilha anota (NCM) um FCP MAIOR,
-    a diferenca e somada por cima, como a planilha manda fazer ('incluir na coluna F')."""
+    """(aliquota total, percentual de FCP) do item. A aliquota_total da planilha (coluna F) ja
+    traz o FCP fixo da UF e e a que vale; o FCP que a NF-e declara (pFCPUFDest) NAO e somado
+    por cima (conferido: MG, nota 2785, 18% -> R$ 344,76 na planilha). A unica soma extra e a
+    que a propria planilha anota, por NCM (ex.: PB, NCM 9405, +2%)."""
     base_fcp = float(params["fcp"])
-    declarado = item.p_fcp_uf_dest if item.tem_difal_declarado and item.p_fcp_uf_dest is not None else 0.0
-    pct_fcp = max(base_fcp, declarado, fcp_adicional_por_ncm(uf, item.ncm))
+    extra_ncm = fcp_adicional_por_ncm(uf, item.ncm)
+    pct_fcp = max(base_fcp, extra_ncm)
     return round(float(params["aliquota_total"]) + (pct_fcp - base_fcp), 4), pct_fcp
 
 
