@@ -166,3 +166,15 @@ def test_lote_com_uma_guia_continua_igual_ao_de_antes(cliente, monkeypatch):
     )
     r = cliente.post(f"/api/guias/{gid}/atualizar-status").json()
     assert r["status"] == "emitida" and r["valor_total"] == 81.5 and r["boletos_extras"] == []
+
+
+def test_lote_com_erro_404_no_processamento_vira_erro_e_libera_reenvio(cliente, monkeypatch):
+    gid = _nova_guia(cliente, "6793")
+    _guia_enviada_com_valores(gid, 60.0, 20.0)
+    monkeypatch.setattr(
+        gnre_client, "consultar_resultado_lote",
+        lambda p, c, k: gnre_client.ResultadoConsultaLote("404", "Erro no processamento do lote. Enviar o lote novamente.", [], "<x/>"),
+    )
+    r = cliente.post(f"/api/guias/{gid}/atualizar-status").json()
+    assert r["status"] == "erro" and "404" in r["mensagem_erro"] and r["protocolo_lote"] is None
+    assert cliente.post(f"/api/guias/{gid}/recalcular").status_code == 200  # sem protocolo: pode recalcular

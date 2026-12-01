@@ -357,7 +357,17 @@ def consultar_e_atualizar(db: Session, guia: Guia) -> None:
             resultado = gnre_client.consultar_resultado_lote(guia.protocolo_lote, cert_pem, key_pem)
 
             if not resultado.guias:
-                if resultado.situacao_processo_descricao:
+                if resultado.situacao_processo_codigo == "404":
+                    # GNRE: "Erro no processamento do lote. Enviar o lote novamente." -- definitivo:
+                    # o lote nao gerou guia. Libera para recalcular/reemitir em vez de consultar para sempre.
+                    guia.status = "erro"
+                    guia.mensagem_erro = (
+                        f"O GNRE recusou o lote {guia.protocolo_lote} no processamento (codigo 404: "
+                        f"{resultado.situacao_processo_descricao or 'Erro no processamento do lote'}). "
+                        "Nenhuma guia foi gerada: use Reemitir (novo envio)."
+                    )
+                    guia.protocolo_lote = None
+                elif resultado.situacao_processo_descricao:
                     guia.mensagem_erro = (
                         f"Sem guia no retorno ainda (codigo {resultado.situacao_processo_codigo}: "
                         f"{resultado.situacao_processo_descricao})."
