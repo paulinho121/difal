@@ -138,3 +138,13 @@ def test_regras_da_uf_indisponiveis_por_429_tambem_reenvia_sozinho(cenario, monk
     gid = _nova_guia(cenario, "8008")
     r = cenario.post(f"/api/guias/{gid}/confirmar").json()
     assert r["status"] == "aguardando_reenvio" and cenario.envios == []
+
+
+def test_pe_e_bloqueada_pelo_minimo_de_5_itens_do_webservice(cenario):
+    gid = _nova_guia(cenario, "8009", uf="PE")
+    db = SessionLocal()
+    g = db.get(Guia, gid)
+    assert g.status == "erro" and "326" in g.mensagem_erro and "GNRE SIMPLES" in g.mensagem_erro
+    db.close()
+    assert cenario.post(f"/api/guias/{gid}/confirmar").status_code == 400
+    assert cenario.envios == []

@@ -35,6 +35,10 @@ UFS_SEM_GNRE_ONLINE = {
     "ES": "O GNRE informa que o ES nao esta habilitado para gerar guia online (codigo 999 \"UF nao habilitada "
     "neste ambiente\", a mesma resposta dada para SP). O DIFAL para ES deve ser recolhido pela guia da "
     "propria SEFAZ-ES, fora deste programa.",
+    # Recusa real do GNRE (codigo 326); o GnreConfigUF NAO informa essa regra.
+    "PE": "O GNRE so aceita esta receita de PE pelo webservice com no minimo 5 itens de pagamento (5 notas) na "
+    "mesma guia (erro 326 recebido do proprio GNRE). Para menos de 5, gere a GNRE SIMPLES pelo Portal GNRE "
+    "(UF PE, receita 100102, documento de origem = chave da NF-e, valor desta guia), fora deste programa.",
 }
 
 
