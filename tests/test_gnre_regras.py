@@ -78,3 +78,18 @@ def test_rj_continua_usando_24_pois_so_oferece_chave_do_dfe():
 
 
 CONFIG_RJ_PARA_TESTE = (Path(__file__).parent / "fixtures" / "config_uf_rj_100102.xml").read_text(encoding="utf-8")
+
+
+UFS_COM_REGRAS_EMBUTIDAS = (
+    "AC AL AM AP BA CE DF GO MA MG MS PA PB PE PI PR RJ RN RO RR RS SC SE TO".split()
+)  # ES e SP: GNRE responde 999 "UF nao habilitada"; MT: exige escolher um "detalhamento" (ainda nao suportado)
+
+
+def test_regras_embutidas_cobrem_as_ufs_e_sao_validas():
+    """Se o GNRE der 429 na consulta das regras, o envio usa estas copias (conferidas ao vivo)."""
+    from app.paths import RECURSOS_DATA
+
+    for uf in UFS_COM_REGRAS_EMBUTIDAS:
+        xml = (RECURSOS_DATA / "regras_gnre" / f"{uf}_100102.xml").read_text(encoding="utf-8")
+        r = interpretar_config_uf(xml, "100102")
+        assert r.pendencias == [], (uf, r.pendencias)
