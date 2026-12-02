@@ -36,7 +36,7 @@ def _consulta_que_falha(monkeypatch):
 def test_sem_copia_e_sem_gnre_bloqueia_em_vez_de_usar_regras_padrao(monkeypatch):
     _consulta_que_falha(monkeypatch)
     with pytest.raises(RegrasIndisponiveisError, match="Nada foi enviado"):
-        obter_regras("AM", "100102", b"c", b"k")  # UF sem regras guardadas nem semente
+        obter_regras("MT", "100102", b"c", b"k")  # UF sem regras guardadas nem semente (MT: nao suportada)
 
 
 def test_gnre_fora_do_ar_usa_a_semente_embutida_do_pr_com_as_regras_do_pr(monkeypatch):
